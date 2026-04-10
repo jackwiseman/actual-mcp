@@ -10,28 +10,27 @@
  * - View transactions with filtering
  * - Generate financial statistics and analysis
  */
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import dotenv from 'dotenv';
-import express, { NextFunction, Request, Response } from 'express';
-import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { initActualApi, shutdownActualApi } from './actual-api.js';
 import { fetchAllAccounts } from './core/data/fetch-accounts.js';
 import { createServer } from './server.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { createHttpApp, HttpConfigError, resolveHttpConfig, type RawHttpOptions } from './http-server.js';
 
 // Reason: dotenv@17 (dotenvx) prints to stdout by default, which breaks MCP stdio JSON parsing
 dotenv.config({ path: '.env', quiet: true } as Parameters<typeof dotenv.config>[0]);
 
-// Argument parsing
+// Argument parsing. Bearer auth now defaults to ON for HTTP transport (audit F2);
+// the only way to disable auth is the explicit --insecure-no-auth flag, which the
+// config layer restricts to loopback binds.
 const {
   values: {
     sse: useSse,
     'enable-write': enableWrite,
     'enable-bearer': enableBearer,
+    'insecure-no-auth': insecureNoAuth,
+    host: hostArg,
     port,
     'test-resources': testResources,
     'test-custom': testCustom,
@@ -40,7 +39,9 @@ const {
   options: {
     sse: { type: 'boolean', default: false },
     'enable-write': { type: 'boolean', default: false },
-    'enable-bearer': { type: 'boolean', default: false },
+    'enable-bearer': { type: 'boolean', default: true },
+    'insecure-no-auth': { type: 'boolean', default: false },
+    host: { type: 'string' },
     port: { type: 'string' },
     'test-resources': { type: 'boolean', default: false },
     'test-custom': { type: 'boolean', default: false },
@@ -48,55 +49,6 @@ const {
   allowPositionals: true,
 });
 
-const resolvedPort = port ? parseInt(port, 10) : 3000;
-
-// Bearer authentication middleware
-const bearerAuth = (req: Request, res: Response, next: NextFunction): void => {
-  if (!enableBearer) {
-    next();
-    return;
-  }
-
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader) {
-    res.status(401).json({
-      error: 'Authorization header required',
-    });
-    return;
-  }
-
-  if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({
-      error: "Authorization header must start with 'Bearer '",
-    });
-    return;
-  }
-
-  const token = authHeader.substring(7); // Remove "Bearer " prefix
-  const expectedToken = process.env.BEARER_TOKEN;
-
-  if (!expectedToken) {
-    console.error('BEARER_TOKEN environment variable not set');
-    res.status(500).json({
-      error: 'Server configuration error',
-    });
-    return;
-  }
-
-  if (token !== expectedToken) {
-    res.status(401).json({
-      error: 'Invalid bearer token',
-    });
-    return;
-  }
-
-  next();
-};
-
-/**
- * Safely stringify values for logging without throwing on circular structures.
- */
 const safeStringify = (value: unknown): string => {
   try {
     return JSON.stringify(value);
@@ -112,7 +64,6 @@ const toErrorMessage = (value: unknown): string =>
 // SERVER STARTUP
 // ----------------------------
 
-// Start the server
 async function main(): Promise<void> {
   // If testing resources, verify connectivity and list accounts, then exit
   if (testResources) {
@@ -159,164 +110,41 @@ async function main(): Promise<void> {
   }
 
   if (useSse) {
-    const app = express();
-    app.use(express.json());
+    const raw: RawHttpOptions = {
+      enableWrite: !!enableWrite,
+      enableBearer: !!enableBearer,
+      insecureNoAuth: !!insecureNoAuth,
+      host: hostArg,
+      port: port ? parseInt(port, 10) : undefined,
+      bearerToken: process.env.BEARER_TOKEN,
+    };
 
-    // Log bearer auth status
-    if (enableBearer) {
-      process.stderr.write('Bearer authentication enabled for SSE endpoints\n');
-    } else {
-      process.stderr.write('Bearer authentication disabled - endpoints are public\n');
+    let config;
+    try {
+      config = resolveHttpConfig(raw);
+    } catch (error) {
+      if (error instanceof HttpConfigError) {
+        process.stderr.write(`FATAL: ${error.message}\n`);
+        process.exit(1);
+      }
+      throw error;
     }
 
-    // Per-connection maps for legacy SSE and streamable HTTP
-    const legacySseConnections = new Map<string, { server: Server; transport: SSEServerTransport }>();
-    const streamableSessions = new Map<string, { server: Server; transport: StreamableHTTPServerTransport }>();
+    const handle = createHttpApp(config);
 
-    const parseSessionHeader = (value: string | string[] | undefined): string | undefined => {
-      if (!value) {
-        return undefined;
-      }
-      return Array.isArray(value) ? value[0] : value;
-    };
+    if (config.insecureNoAuth) {
+      process.stderr.write('WARNING: Running with --insecure-no-auth. Endpoints are PUBLIC on the bound interface.\n');
+    } else {
+      process.stderr.write('Bearer authentication required for HTTP endpoints\n');
+    }
 
-    app.get(['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/sse'], (_req, res) => {
-      res.status(404).json({ error: 'OAuth metadata not configured for this server' });
-    });
-    app.get(['/sse/.well-known/oauth-authorization-server'], (_req, res) => {
-      res.status(404).json({ error: 'OAuth metadata not configured for this server' });
+    handle.app.listen(config.port, config.host, () => {
+      process.stderr.write(`Actual Budget MCP Server (HTTP) listening on http://${config.host}:${config.port}\n`);
     });
 
-    const handleLegacySse = (_req: Request, res: Response): void => {
-      const connectionId = randomUUID();
-      const connServer = createServer({ enableWrite: !!enableWrite });
-      const sseTransport = new SSEServerTransport(`/messages?connectionId=${connectionId}`, res);
-      legacySseConnections.set(connectionId, { server: connServer, transport: sseTransport });
-
-      connServer.connect(sseTransport).then(() => {
-        process.stderr.write(`Legacy SSE connection established (connectionId ${connectionId})\n`);
-      });
-
-      res.on('close', () => {
-        legacySseConnections.delete(connectionId);
-        connServer.close();
-      });
-    };
-
-    app.get('/sse', bearerAuth, handleLegacySse);
-
-    const streamablePaths = ['/', '/mcp'];
-
-    app.all(streamablePaths, bearerAuth, async (req: Request, res: Response) => {
-      const sessionHeader = parseSessionHeader(req.headers['mcp-session-id']);
-      if (req.method === 'GET' && !sessionHeader && req.headers.accept?.includes('text/event-stream')) {
-        handleLegacySse(req, res);
-        return;
-      }
-      const requestLabel = `${req.method} ${req.path}`;
-      try {
-        let session = sessionHeader ? streamableSessions.get(sessionHeader) : undefined;
-
-        if (!session) {
-          if (req.method === 'POST' && isInitializeRequest(req.body)) {
-            const remoteAddress = req.ip ?? req.socket.remoteAddress ?? 'unknown';
-            const sessionServer = createServer({ enableWrite: !!enableWrite });
-            const streamableTransport = new StreamableHTTPServerTransport({
-              sessionIdGenerator: () => randomUUID(),
-              onsessioninitialized: (sessionId) => {
-                streamableSessions.set(sessionId, { server: sessionServer, transport: streamableTransport });
-                console.info(`Streamable HTTP session initialized (session ${sessionId}) from ${remoteAddress}`);
-              },
-              onsessionclosed: (sessionId) => {
-                streamableSessions.delete(sessionId);
-                sessionServer.close();
-                console.info(`Streamable HTTP session closed (session ${sessionId})`);
-              },
-            });
-
-            streamableTransport.onclose = () => {
-              const activeSessionId = streamableTransport.sessionId;
-              if (activeSessionId) {
-                streamableSessions.delete(activeSessionId);
-                sessionServer.close();
-                console.info(`Streamable HTTP transport closed (session ${activeSessionId})`);
-              }
-            };
-
-            try {
-              await sessionServer.connect(streamableTransport);
-              process.stderr.write(`Actual Budget MCP Server (Streamable HTTP) started on port ${resolvedPort}\n`);
-            } catch (error) {
-              process.stderr.write(`Failed to connect streamable HTTP transport: ${toErrorMessage(error)}\n`);
-              res.status(500).json({
-                jsonrpc: '2.0',
-                error: {
-                  code: -32603,
-                  message: 'Internal server error',
-                },
-                id: null,
-              });
-              return;
-            }
-
-            session = { server: sessionServer, transport: streamableTransport };
-          } else {
-            res.status(400).json({
-              jsonrpc: '2.0',
-              error: {
-                code: -32000,
-                message: 'Bad Request: No valid session ID provided',
-              },
-              id: null,
-            });
-            return;
-          }
-        }
-
-        await session.transport.handleRequest(req, res, req.body);
-      } catch (error) {
-        process.stderr.write(`Streamable HTTP handler error for ${requestLabel}: ${toErrorMessage(error)}\n`);
-
-        if (!res.headersSent) {
-          res.status(500).json({
-            jsonrpc: '2.0',
-            error: {
-              code: -32603,
-              message: 'Internal server error',
-            },
-            id: null,
-          });
-        }
-      }
-    });
-
-    app.post('/messages', bearerAuth, async (req: Request, res: Response) => {
-      const connectionId = req.query.connectionId as string | undefined;
-      const conn = connectionId ? legacySseConnections.get(connectionId) : undefined;
-      if (conn) {
-        await conn.transport.handlePostMessage(req, res, req.body);
-      } else {
-        res.status(400).json({ error: 'Invalid or missing connectionId' });
-      }
-    });
-
-    app.listen(resolvedPort, (error) => {
-      if (error) {
-        process.stderr.write(`Error: ${toErrorMessage(error)}\n`);
-      } else {
-        process.stderr.write(`Actual Budget MCP Server (HTTP) listening on port ${resolvedPort}\n`);
-      }
-    });
-    // SIGINT handler: close all active connections
     process.on('SIGINT', () => {
       process.stderr.write('SIGINT received, shutting down server\n');
-      for (const [, conn] of legacySseConnections) {
-        conn.server.close();
-      }
-      for (const [, session] of streamableSessions) {
-        session.server.close();
-        session.transport.close();
-      }
+      handle.shutdown();
       process.exit(0);
     });
   } else {
