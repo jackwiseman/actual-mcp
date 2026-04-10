@@ -21,6 +21,9 @@ The Actual Budget MCP Server allows you to interact with your personal financial
 - **`get-transactions`** - Retrieve and filter transactions by account, date, amount, category, or payee
 - **`create-transaction`** - Create a new transaction in an account with optional category, payee, and notes
 - **`update-transaction`** - Update an existing transaction with new category, payee, notes, or amount
+- **`delete-transaction`** - Delete a transaction _(destructive)_
+- **`import-transactions`** - Bulk import transactions with deduplication (dry-run by default; real import is _destructive_)
+- **`run-bank-sync`** - Trigger bank sync for an account
 - **`get-accounts`** - Retrieve a list of all accounts with their current balance and ID
 - **`balance-history`** - View account balance changes over time
 
@@ -34,24 +37,24 @@ The Actual Budget MCP Server allows you to interact with your personal financial
 - **`get-grouped-categories`** - Retrieve a list of all category groups with their categories
 - **`create-category`** - Create a new category within a category group
 - **`update-category`** - Update an existing category's name or group
-- **`delete-category`** - Delete a category
+- **`delete-category`** - Delete a category _(destructive)_
 - **`create-category-group`** - Create a new category group
 - **`update-category-group`** - Update a category group's name
-- **`delete-category-group`** - Delete a category group
+- **`delete-category-group`** - Delete a category group _(destructive)_
 
 #### Payees
 
 - **`get-payees`** - Retrieve a list of all payees with their details
 - **`create-payee`** - Create a new payee
 - **`update-payee`** - Update an existing payee's details
-- **`delete-payee`** - Delete a payee
+- **`delete-payee`** - Delete a payee _(destructive)_
 
 #### Rules
 
 - **`get-rules`** - Retrieve a list of all transaction rules
 - **`create-rule`** - Create a new transaction rule with conditions and actions
 - **`update-rule`** - Update an existing transaction rule
-- **`delete-rule`** - Delete a transaction rule
+- **`delete-rule`** - Delete a transaction rule _(destructive)_
 
 ### Prompts
 
@@ -209,11 +212,11 @@ Add the following to your configuration...
 
 After saving the configuration, restart Claude Desktop.
 
-> 💡 `ACTUAL_DATA_DIR` is optional if you're using `ACTUAL_SERVER_URL`.
+> `ACTUAL_DATA_DIR` is optional if you're using `ACTUAL_SERVER_URL`.
 
-> 💡 Use `--enable-write` to enable write-access tools.
+> Use `--enable-write` to enable write-access tools (create, update). Add `--enable-destructive` to also enable delete tools and non-dry-run imports.
 
-## Running an SSE Server
+## Running an HTTP Server (SSE / Streamable HTTP)
 
 To expose the server over a port using Docker:
 
@@ -224,13 +227,41 @@ docker run -i --rm \
   -e ACTUAL_PASSWORD="your-password" \
   -e ACTUAL_SERVER_URL="http://your-actual-server.com" \
   -e ACTUAL_BUDGET_SYNC_ID="your-budget-id" \
-  -e BEARER_TOKEN="your-bearer-token" \
+  -e BEARER_TOKEN="$(openssl rand -hex 32)" \
   sstefanov/actual-mcp:latest \
-  --sse --enable-write --enable-bearer
+  --sse --enable-write
 ```
 
-> ⚠️ Important: When using --enable-bearer, the BEARER_TOKEN environment variable must be set.  
-> 🔒 This is highly recommended if you're exposing your server via a public URL.
+Bearer authentication is **required by default** for HTTP transport. The `BEARER_TOKEN` environment variable must be at least 32 characters. Generate one with:
+
+```bash
+openssl rand -hex 32
+```
+
+To disable auth for local-only development, pass `--insecure-no-auth` (only allowed when bound to `127.0.0.1` / `localhost` / `::1`).
+
+### CLI Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--sse` | `false` | Start HTTP transport (SSE + Streamable HTTP) instead of stdio |
+| `--enable-write` | `false` | Enable non-destructive write tools (create, update, bank-sync, dry-run import) |
+| `--enable-destructive` | `false` | Enable destructive tools (delete-\*, non-dry-run import). Requires `--enable-write`. |
+| `--insecure-no-auth` | `false` | Disable bearer auth for HTTP (loopback-only) |
+| `--host <addr>` | `127.0.0.1` | Bind address for HTTP transport |
+| `--port <port>` | `3000` | Bind port for HTTP transport |
+
+### Security Posture
+
+The HTTP transport ships with fail-closed defaults:
+
+- **Bearer auth required** -- no token = startup failure, short token = startup failure
+- **Helmet security headers** -- X-Content-Type-Options, Referrer-Policy, X-Frame-Options
+- **CORS rejection** -- any request with an `Origin` header is blocked
+- **Rate limiting** -- 120 requests/minute per IP (draft-7 headers)
+- **Body size cap** -- 256 KB max JSON body
+- **Session cap** -- max 64 concurrent SSE/Streamable HTTP sessions
+- **Audit trail** -- every write/destructive tool invocation emits a JSON log line on stderr with a trace id
 
 ## Example Queries
 
