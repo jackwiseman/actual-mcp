@@ -1,43 +1,43 @@
-import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { toJSONSchema } from 'zod';
-import { success, errorFromCatch } from '../../utils/response.js';
 import { updateTransaction } from '../../actual-api.js';
-import { UpdateTransactionArgsSchema, type UpdateTransactionArgs, ToolInput } from '../../types.js';
+import { UpdateTransactionArgsSchema } from '../../types.js';
+import { success, errorFromCatch } from '../../utils/response.js';
+import { defineTool } from '../define-tool.js';
 
-export const schema = {
+const tool = defineTool({
   name: 'update-transaction',
   description:
     'Update an existing transaction. Can modify date, amount, payee, category, notes, cleared status, and subtransactions.',
-  inputSchema: toJSONSchema(UpdateTransactionArgsSchema) as ToolInput,
-};
+  schema: UpdateTransactionArgsSchema,
+  handler: async (args) => {
+    try {
+      const { id: transactionId, ...updateData } = args;
 
-export async function handler(args: UpdateTransactionArgs): Promise<CallToolResult> {
-  try {
-    const validatedArgs = UpdateTransactionArgsSchema.parse(args);
-    const { id: transactionId, ...updateData } = validatedArgs;
+      // Filter out undefined values to only send fields that were explicitly provided
+      const filteredUpdateData = Object.fromEntries(
+        Object.entries(updateData).filter(([, value]) => value !== undefined)
+      );
 
-    // Filter out undefined values to only send fields that were explicitly provided
-    const filteredUpdateData = Object.fromEntries(
-      Object.entries(updateData).filter(([, value]) => value !== undefined)
-    );
+      if (Object.keys(filteredUpdateData).length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'No fields provided to update. Please specify at least one field to modify.',
+            },
+          ],
+          isError: true,
+        };
+      }
 
-    if (Object.keys(filteredUpdateData).length === 0) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'No fields provided to update. Please specify at least one field to modify.',
-          },
-        ],
-        isError: true,
-      };
+      await updateTransaction(transactionId, filteredUpdateData);
+
+      const updatedFields = Object.keys(filteredUpdateData).join(', ');
+      return success(`Successfully updated transaction ${transactionId}. Updated fields: ${updatedFields}`);
+    } catch (err) {
+      return errorFromCatch(err);
     }
+  },
+});
 
-    await updateTransaction(transactionId, filteredUpdateData);
-
-    const updatedFields = Object.keys(filteredUpdateData).join(', ');
-    return success(`Successfully updated transaction ${transactionId}. Updated fields: ${updatedFields}`);
-  } catch (error) {
-    return errorFromCatch(error);
-  }
-}
+export const schema = tool.schema;
+export const handler = tool.handler;

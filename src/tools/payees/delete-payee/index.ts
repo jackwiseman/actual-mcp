@@ -3,35 +3,23 @@
 // ----------------------------
 
 import { deletePayee } from '../../../actual-api.js';
+import { DeletePayeeArgsSchema } from '../../../types.js';
 import { successWithJson, errorFromCatch } from '../../../utils/response.js';
+import { defineTool } from '../../define-tool.js';
 
-export const schema = {
+const tool = defineTool({
   name: 'delete-payee',
   description: 'Delete a payee',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      id: {
-        type: 'string',
-        description: 'ID of the payee. Should be in UUID format.',
-      },
-    },
-    required: ['id'],
-  },
-};
-
-export async function handler(
-  args: Record<string, unknown>
-): Promise<ReturnType<typeof successWithJson> | ReturnType<typeof errorFromCatch>> {
-  try {
-    if (!args.id || typeof args.id !== 'string') {
-      return errorFromCatch('id is required and must be a string');
+  schema: DeletePayeeArgsSchema,
+  handler: async (args) => {
+    try {
+      await deletePayee(args.id);
+      return successWithJson('Successfully deleted payee ' + args.id);
+    } catch (err) {
+      return errorFromCatch(err);
     }
+  },
+});
 
-    await deletePayee(args.id);
-
-    return successWithJson('Successfully deleted payee ' + args.id);
-  } catch (err) {
-    return errorFromCatch(err);
-  }
-}
+export const schema = tool.schema;
+export const handler = tool.handler;

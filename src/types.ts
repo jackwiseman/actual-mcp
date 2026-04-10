@@ -62,7 +62,7 @@ export const BudgetReviewArgsSchema = z.object({
 
 export type BudgetReviewArgs = z.infer<typeof BudgetReviewArgsSchema>;
 
-export const UpdateSubtransactionSchema = z.object({
+export const UpdateSubtransactionSchema = z.strictObject({
   id: z
     .string()
     .optional()
@@ -74,7 +74,7 @@ export const UpdateSubtransactionSchema = z.object({
 
 export type UpdateSubtransaction = z.infer<typeof UpdateSubtransactionSchema>;
 
-export const UpdateTransactionArgsSchema = z.object({
+export const UpdateTransactionArgsSchema = z.strictObject({
   id: z.string().describe('Required. The ID of the transaction to update'),
   account: z.string().optional().describe('The ID of the account to move this transaction to'),
   date: z
@@ -122,7 +122,7 @@ export type UpdateTransactionArgs = z.infer<typeof UpdateTransactionArgsSchema>;
 export const UpdateTransactionDataSchema = UpdateTransactionArgsSchema.omit({ id: true });
 export type UpdateTransactionData = z.infer<typeof UpdateTransactionDataSchema>;
 
-export const SubtransactionSchema = z.object({
+export const SubtransactionSchema = z.strictObject({
   amount: z.number().describe('Required for subtransactions. A currency amount as an integer'),
   category: z.string().optional().describe('The ID of the category for this subtransaction'),
   notes: z.string().optional().describe('Any additional notes for this subtransaction'),
@@ -130,7 +130,7 @@ export const SubtransactionSchema = z.object({
 
 export type Subtransaction = z.infer<typeof SubtransactionSchema>;
 
-export const CreateTransactionArgsSchema = z.object({
+export const CreateTransactionArgsSchema = z.strictObject({
   account: z.string().describe('Required. The ID of the account this transaction belongs to'),
   date: z
     .string()
@@ -188,7 +188,7 @@ export const TransactionDataSchema = CreateTransactionArgsSchema.omit({ account:
 export type TransactionData = z.infer<typeof TransactionDataSchema>;
 
 // Subtransaction schema for imports — amount is a decimal (e.g. 3.24), converted to integer by the API wrapper
-export const ImportSubtransactionSchema = z.object({
+export const ImportSubtransactionSchema = z.strictObject({
   amount: z
     .number()
     .describe(
@@ -200,7 +200,7 @@ export const ImportSubtransactionSchema = z.object({
 
 // Schema for a single transaction item in a bulk import.
 // Accepts decimal amounts (e.g. 3.24) which are converted to integers by the API wrapper.
-export const ImportTransactionItemSchema = z.object({
+export const ImportTransactionItemSchema = z.strictObject({
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be in YYYY-MM-DD format')
@@ -246,7 +246,96 @@ export const ImportTransactionItemSchema = z.object({
 
 export type ImportTransactionItem = z.infer<typeof ImportTransactionItemSchema>;
 
-export const ImportTransactionsArgsSchema = z.object({
+// -------- PAYEE WRITE TOOL SCHEMAS --------
+// z.strictObject so extra keys fail validation (audit F5). The Actual
+// Budget API would happily persist anything you pass it; we rather reject.
+
+export const CreatePayeeArgsSchema = z
+  .object({
+    name: z.string().min(1).describe('Name of the payee'),
+    transferAccount: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('ID of the transfer account (UUID). Only for transfer payees.'),
+  })
+  .strict();
+export type CreatePayeeArgs = z.infer<typeof CreatePayeeArgsSchema>;
+
+export const UpdatePayeeArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the payee (UUID).'),
+    name: z.string().min(1).optional().describe('New name for the payee'),
+    transferAccount: z.string().min(1).optional().describe('New ID for the transfer account (UUID).'),
+  })
+  .strict();
+export type UpdatePayeeArgs = z.infer<typeof UpdatePayeeArgsSchema>;
+
+export const DeletePayeeArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the payee (UUID).'),
+  })
+  .strict();
+export type DeletePayeeArgs = z.infer<typeof DeletePayeeArgsSchema>;
+
+// -------- CATEGORY WRITE TOOL SCHEMAS --------
+
+export const CreateCategoryArgsSchema = z
+  .object({
+    name: z.string().min(1).describe('Name of the category'),
+    groupId: z.string().min(1).describe('ID of the category group (UUID).'),
+  })
+  .strict();
+export type CreateCategoryArgs = z.infer<typeof CreateCategoryArgsSchema>;
+
+export const UpdateCategoryArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the category (UUID).'),
+    name: z.string().min(1).optional().describe('New name for the category.'),
+    groupId: z.string().min(1).optional().describe('New ID for the category group (UUID).'),
+  })
+  .strict();
+export type UpdateCategoryArgs = z.infer<typeof UpdateCategoryArgsSchema>;
+
+export const DeleteCategoryArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the category (UUID).'),
+  })
+  .strict();
+export type DeleteCategoryArgs = z.infer<typeof DeleteCategoryArgsSchema>;
+
+export const CreateCategoryGroupArgsSchema = z
+  .object({
+    name: z.string().min(1).describe('Name of the category group'),
+  })
+  .strict();
+export type CreateCategoryGroupArgs = z.infer<typeof CreateCategoryGroupArgsSchema>;
+
+export const UpdateCategoryGroupArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the category group (UUID).'),
+    name: z.string().min(1).describe('New name for the category group.'),
+  })
+  .strict();
+export type UpdateCategoryGroupArgs = z.infer<typeof UpdateCategoryGroupArgsSchema>;
+
+export const DeleteCategoryGroupArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the category group (UUID).'),
+  })
+  .strict();
+export type DeleteCategoryGroupArgs = z.infer<typeof DeleteCategoryGroupArgsSchema>;
+
+// -------- RULE WRITE TOOL SCHEMAS --------
+
+export const DeleteRuleArgsSchema = z
+  .object({
+    id: z.string().min(1).describe('ID of the rule (UUID).'),
+  })
+  .strict();
+export type DeleteRuleArgs = z.infer<typeof DeleteRuleArgsSchema>;
+
+export const ImportTransactionsArgsSchema = z.strictObject({
   accountId: z.string().describe('Required. The ID of the account to import transactions into'),
   transactions: z
     .array(ImportTransactionItemSchema)

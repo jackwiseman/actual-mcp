@@ -2,42 +2,24 @@
 // UPDATE CATEGORY GROUP TOOL
 // ----------------------------
 
-import { successWithJson, errorFromCatch } from '../../../utils/response.js';
 import { updateCategoryGroup } from '../../../actual-api.js';
+import { UpdateCategoryGroupArgsSchema } from '../../../types.js';
+import { successWithJson, errorFromCatch } from '../../../utils/response.js';
+import { defineTool } from '../../define-tool.js';
 
-export const schema = {
+const tool = defineTool({
   name: 'update-category-group',
   description: 'Update a category group',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      id: {
-        type: 'string',
-        description: 'ID of the category group. Should be in UUID format.',
-      },
-      name: {
-        type: 'string',
-        description: 'New name for the category group',
-      },
-    },
-    required: ['id', 'name'],
-  },
-};
-
-export async function handler(
-  args: Record<string, unknown>
-): Promise<ReturnType<typeof successWithJson> | ReturnType<typeof errorFromCatch>> {
-  try {
-    if (!args.id || typeof args.id !== 'string') {
-      return errorFromCatch('id is required and must be a string');
+  schema: UpdateCategoryGroupArgsSchema,
+  handler: async (args) => {
+    try {
+      await updateCategoryGroup(args.id, { name: args.name });
+      return successWithJson('Successfully updated category group ' + args.id);
+    } catch (err) {
+      return errorFromCatch(err);
     }
+  },
+});
 
-    const data: Record<string, unknown> = { name: args.name };
-
-    await updateCategoryGroup(args.id, data);
-
-    return successWithJson('Successfully updated category ' + args.id);
-  } catch (err) {
-    return errorFromCatch(err);
-  }
-}
+export const schema = tool.schema;
+export const handler = tool.handler;
