@@ -37,6 +37,8 @@
     "@modelcontextprotocol/sdk": "1.27.1",
     "dotenv": "17.3.1",
     "express": "5.2.1",
+    "express-rate-limit": "^8.3.2",
+    "helmet": "^8.1.0",
     "zod": "4.3.6",
     "zod-to-json-schema": "3.25.2"
   },

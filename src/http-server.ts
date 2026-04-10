@@ -11,9 +11,22 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import express, { NextFunction, Request, Response, type Express } from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { createServer } from './server.js';
+
+/**
+ * Hard limits on HTTP resource usage. These numbers are deliberately small —
+ * the MCP surface only accepts small JSON-RPC bodies and holds long-lived SSE
+ * streams, so a large body or an exploding session count almost always means
+ * abuse.
+ */
+export const HTTP_BODY_LIMIT = '256kb';
+export const MAX_CONCURRENT_SESSIONS = 64;
+export const RATE_LIMIT_WINDOW_MS = 60_000;
+export const RATE_LIMIT_MAX_REQUESTS = 120;
 
 // Minimum length for BEARER_TOKEN, in characters. 32 bytes of random hex gives
 // 128 bits of entropy, which is the floor for anything guarding financial data.
@@ -170,12 +183,69 @@ const toErrorMessage = (value: unknown): string =>
  */
 export function createHttpApp(config: ResolvedHttpConfig): HttpAppHandle {
   const app = express();
-  app.use(express.json());
+
+  // Reason (audit F10): helmet sets conservative security headers
+  // (X-Content-Type-Options, Referrer-Policy, X-Frame-Options, HSTS when TLS
+  // terminates upstream). The MCP surface is not a browser app so we don't
+  // need CSP — disabled here to avoid breaking API clients that receive
+  // error pages.
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    })
+  );
+
+  // Reason (audit F3): bound the JSON body. MCP messages are tiny; anything
+  // over 256kb is either misuse or an attack trying to pin the event loop
+  // with a slow parse.
+  app.use(express.json({ limit: HTTP_BODY_LIMIT }));
+
+  // Reason (audit F10): reject cross-origin requests before they reach the
+  // MCP handlers. Clients that need CORS can put a reverse proxy in front.
+  // A bare MCP server should never be embedded in a browser.
+  app.use((req: Request, res: Response, next: NextFunction): void => {
+    const origin = req.headers.origin;
+    if (origin) {
+      // Allow only same-origin (curl, Claude Desktop, MCP Inspector over
+      // loopback don't send Origin at all). Any browser Origin is rejected.
+      res.status(403).json({ error: 'Cross-origin requests are not allowed' });
+      return;
+    }
+    next();
+  });
+
+  // Reason (audit F3): rate-limit every request. 120 req/min per IP is
+  // generous for real MCP workloads (Claude tool calls are bursty but
+  // nowhere near this) and harsh on brute-force token guessing.
+  const limiter = rateLimit({
+    windowMs: RATE_LIMIT_WINDOW_MS,
+    limit: RATE_LIMIT_MAX_REQUESTS,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    // Trust req.ip; index.ts binds to a specific host so X-Forwarded-For is
+    // not honored by default.
+    message: { error: 'Too many requests' },
+  });
+  app.use(limiter);
 
   const bearerAuth = buildBearerAuth(config);
 
   const legacySseConnections = new Map<string, { server: Server; transport: SSEServerTransport }>();
   const streamableSessions = new Map<string, { server: Server; transport: StreamableHTTPServerTransport }>();
+
+  // Reason (audit F3): cap total concurrent sessions across both transports.
+  // Without this, each new SSE connection creates an Actual Budget Server
+  // instance and holds it forever; an attacker (or a buggy client in a
+  // reconnect loop) can exhaust memory.
+  const totalSessions = (): number => legacySseConnections.size + streamableSessions.size;
+  const enforceSessionCap = (res: Response): boolean => {
+    if (totalSessions() >= MAX_CONCURRENT_SESSIONS) {
+      res.status(503).json({ error: 'Server at capacity, try again later' });
+      return false;
+    }
+    return true;
+  };
 
   const parseSessionHeader = (value: string | string[] | undefined): string | undefined => {
     if (!value) return undefined;
@@ -190,6 +260,7 @@ export function createHttpApp(config: ResolvedHttpConfig): HttpAppHandle {
   });
 
   const handleLegacySse = (_req: Request, res: Response): void => {
+    if (!enforceSessionCap(res)) return;
     const connectionId = randomUUID();
     const connServer = createServer({ enableWrite: config.enableWrite });
     // Reason (audit F11): session id goes in a path segment, not a query
@@ -224,6 +295,7 @@ export function createHttpApp(config: ResolvedHttpConfig): HttpAppHandle {
 
       if (!session) {
         if (req.method === 'POST' && isInitializeRequest(req.body)) {
+          if (!enforceSessionCap(res)) return;
           const remoteAddress = req.ip ?? req.socket.remoteAddress ?? 'unknown';
           const sessionServer = createServer({ enableWrite: config.enableWrite });
           const streamableTransport = new StreamableHTTPServerTransport({

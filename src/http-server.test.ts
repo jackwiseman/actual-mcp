@@ -216,3 +216,50 @@ describe('createHttpApp — insecure-no-auth mode', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('createHttpApp — hardening middleware', () => {
+  const config: ResolvedHttpConfig = {
+    enableWrite: false,
+    host: '127.0.0.1',
+    port: 0,
+    bearerToken: longToken,
+    insecureNoAuth: false,
+  };
+
+  it('sets security headers from helmet', async () => {
+    const handle = createHttpApp(config);
+    const res = await request(handle.app).post('/').send({});
+    // Helmet sets X-Content-Type-Options and Referrer-Policy unconditionally
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['referrer-policy']).toBeDefined();
+  });
+
+  it('rejects requests with a cross-origin Origin header', async () => {
+    const handle = createHttpApp(config);
+    const res = await request(handle.app)
+      .post('/')
+      .set('Origin', 'https://evil.example.com')
+      .set('Authorization', `Bearer ${longToken}`)
+      .send({});
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'Cross-origin requests are not allowed' });
+  });
+
+  it('rejects oversized request bodies with 413', async () => {
+    const handle = createHttpApp(config);
+    // 300kb > HTTP_BODY_LIMIT (256kb)
+    const bigPayload = { data: 'x'.repeat(300 * 1024) };
+    const res = await request(handle.app).post('/').set('Authorization', `Bearer ${longToken}`).send(bigPayload);
+    expect(res.status).toBe(413);
+  });
+
+  it('emits RateLimit headers on authenticated requests', async () => {
+    const handle = createHttpApp(config);
+    const res = await request(handle.app)
+      .post('/')
+      .set('Authorization', `Bearer ${longToken}`)
+      .send({ jsonrpc: '2.0', method: 'tools/list', id: 1 });
+    // express-rate-limit draft-7 format: RateLimit-Policy, RateLimit
+    expect(res.headers['ratelimit-policy']).toBeDefined();
+  });
+});
