@@ -37,6 +37,7 @@ const longToken = 'a'.repeat(MIN_BEARER_TOKEN_LENGTH);
 
 const baseRaw: RawHttpOptions = {
   enableWrite: false,
+  enableDestructive: false,
   enableBearer: true,
   insecureNoAuth: false,
   bearerToken: longToken,
@@ -129,6 +130,7 @@ describe('verifyBearerToken', () => {
 describe('createHttpApp — auth gating', () => {
   const config: ResolvedHttpConfig = {
     enableWrite: false,
+    enableDestructive: false,
     host: '127.0.0.1',
     port: 0,
     bearerToken: longToken,
@@ -203,6 +205,7 @@ describe('createHttpApp — auth gating', () => {
 describe('createHttpApp — insecure-no-auth mode', () => {
   const config: ResolvedHttpConfig = {
     enableWrite: false,
+    enableDestructive: false,
     host: '127.0.0.1',
     port: 0,
     bearerToken: undefined,
@@ -220,6 +223,7 @@ describe('createHttpApp — insecure-no-auth mode', () => {
 describe('createHttpApp — hardening middleware', () => {
   const config: ResolvedHttpConfig = {
     enableWrite: false,
+    enableDestructive: false,
     host: '127.0.0.1',
     port: 0,
     bearerToken: longToken,

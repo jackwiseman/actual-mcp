@@ -28,6 +28,7 @@ const {
   values: {
     sse: useSse,
     'enable-write': enableWrite,
+    'enable-destructive': enableDestructive,
     'enable-bearer': enableBearer,
     'insecure-no-auth': insecureNoAuth,
     host: hostArg,
@@ -39,6 +40,12 @@ const {
   options: {
     sse: { type: 'boolean', default: false },
     'enable-write': { type: 'boolean', default: false },
+    // Reason (audit F6): destructive operations (delete-*, and
+    // import-transactions with dryRun=false) are gated behind an
+    // additional explicit flag so that enabling writes for normal
+    // bookkeeping doesn't accidentally hand the LLM the ability to
+    // irreversibly remove data.
+    'enable-destructive': { type: 'boolean', default: false },
     'enable-bearer': { type: 'boolean', default: true },
     'insecure-no-auth': { type: 'boolean', default: false },
     host: { type: 'string' },
@@ -112,6 +119,7 @@ async function main(): Promise<void> {
   if (useSse) {
     const raw: RawHttpOptions = {
       enableWrite: !!enableWrite,
+      enableDestructive: !!enableDestructive,
       enableBearer: !!enableBearer,
       insecureNoAuth: !!insecureNoAuth,
       host: hostArg,
@@ -148,7 +156,10 @@ async function main(): Promise<void> {
       process.exit(0);
     });
   } else {
-    const server = createServer({ enableWrite: !!enableWrite });
+    const server = createServer({
+      enableWrite: !!enableWrite,
+      enableDestructive: !!enableDestructive,
+    });
     const transport = new StdioServerTransport();
     await server.connect(transport);
     console.error('Actual Budget MCP Server (stdio) started');

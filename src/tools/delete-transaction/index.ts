@@ -14,6 +14,7 @@ const tool = defineTool({
   name: 'delete-transaction',
   description: 'Delete a transaction by its ID. This action is permanent and cannot be undone.',
   schema: DeleteTransactionArgsSchema,
+  audit: 'destructive',
   handler: async (args) => {
     try {
       const result = await deleteTransaction(args.id);

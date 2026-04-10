@@ -11,6 +11,7 @@ const tool = defineTool({
   name: 'delete-payee',
   description: 'Delete a payee',
   schema: DeletePayeeArgsSchema,
+  audit: 'destructive',
   handler: async (args) => {
     try {
       await deletePayee(args.id);

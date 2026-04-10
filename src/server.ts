@@ -6,6 +6,7 @@ import { setupTools } from './tools/index.js';
 
 interface CreateServerOptions {
   enableWrite: boolean;
+  enableDestructive?: boolean;
 }
 
 /**
@@ -31,7 +32,10 @@ export function createServer(options: CreateServerOptions): Server {
   );
 
   setupResources(server);
-  setupTools(server, options.enableWrite);
+  setupTools(server, {
+    enableWrite: options.enableWrite,
+    enableDestructive: options.enableDestructive ?? false,
+  });
   setupPrompts(server);
 
   server.setRequestHandler(SetLevelRequestSchema, (request) => {

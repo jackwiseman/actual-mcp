@@ -15,6 +15,7 @@ import * as deleteCategory from './categories/delete-category/index.js';
 import * as getGroupedCategories from './categories/get-grouped-categories/index.js';
 import * as updateCategoryGroup from './categories/update-category-group/index.js';
 import * as updateCategory from './categories/update-category/index.js';
+import { setToolContext } from './context.js';
 import * as getAccounts from './get-accounts/index.js';
 import * as getTransactions from './get-transactions/index.js';
 import * as monthlySummary from './monthly-summary/index.js';
@@ -44,42 +45,51 @@ const readTools = [
   getRules,
 ];
 
+// Non-destructive writes. These create or update data but can be rolled back
+// by the user through the Actual Budget UI.
 const writeTools = [
   createCategory,
   updateCategory,
-  deleteCategory,
   createCategoryGroup,
   updateCategoryGroup,
-  deleteCategoryGroup,
   createPayee,
   updatePayee,
-  deletePayee,
   createRule,
   updateRule,
-  deleteRule,
   updateTransaction,
-  deleteTransaction,
   createTransaction,
+  // import-transactions defaults to dryRun=true. Its non-dryRun path is
+  // gated at runtime by enableDestructive (see import-transactions/index.ts).
   importTransactions,
   runBankSync,
 ];
 
-export const setupTools = (server: Server, enableWrite: boolean): void => {
-  // Selecting available tools based on permissions
-  const allTools = enableWrite ? [...readTools, ...writeTools] : readTools;
+// Destructive writes. These irreversibly remove data and are only exposed
+// when the operator explicitly opts in with --enable-destructive (F6).
+const destructiveTools = [deleteCategory, deleteCategoryGroup, deletePayee, deleteRule, deleteTransaction];
 
-  /**
-   * Handler for listing available tools
-   */
+export interface SetupToolsOptions {
+  enableWrite: boolean;
+  enableDestructive: boolean;
+}
+
+export const setupTools = (server: Server, options: SetupToolsOptions): void => {
+  // Share the destructive flag with tool handlers that need to consult it
+  // at call time (e.g. import-transactions's non-dry-run path).
+  setToolContext({ enableDestructive: options.enableDestructive });
+
+  const allTools = [
+    ...readTools,
+    ...(options.enableWrite ? writeTools : []),
+    ...(options.enableWrite && options.enableDestructive ? destructiveTools : []),
+  ];
+
   server.setRequestHandler(ListToolsRequestSchema, () => {
     return {
       tools: allTools.map((tool) => tool.schema),
     };
   });
 
-  /**
-   * Handler for calling tools
-   */
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
       await initActualApi();

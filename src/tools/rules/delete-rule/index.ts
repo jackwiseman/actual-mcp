@@ -11,6 +11,7 @@ const tool = defineTool({
   name: 'delete-rule',
   description: 'Delete a rule',
   schema: DeleteRuleArgsSchema,
+  audit: 'destructive',
   handler: async (args) => {
     try {
       await deleteRule(args.id);

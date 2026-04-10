@@ -37,6 +37,7 @@ export const MIN_BEARER_TOKEN_LENGTH = 32;
  */
 export interface RawHttpOptions {
   enableWrite: boolean;
+  enableDestructive: boolean;
   enableBearer: boolean;
   insecureNoAuth: boolean;
   host?: string;
@@ -49,6 +50,7 @@ export interface RawHttpOptions {
  */
 export interface ResolvedHttpConfig {
   enableWrite: boolean;
+  enableDestructive: boolean;
   host: string;
   port: number;
   /** undefined iff insecureNoAuth is true */
@@ -91,7 +93,14 @@ export function resolveHttpConfig(raw: RawHttpOptions): ResolvedHttpConfig {
           'Exposing this server without auth grants full access to your Actual Budget data.'
       );
     }
-    return { enableWrite: raw.enableWrite, host, port, bearerToken: undefined, insecureNoAuth: true };
+    return {
+      enableWrite: raw.enableWrite,
+      enableDestructive: raw.enableDestructive,
+      host,
+      port,
+      bearerToken: undefined,
+      insecureNoAuth: true,
+    };
   }
 
   if (!raw.bearerToken) {
@@ -111,6 +120,7 @@ export function resolveHttpConfig(raw: RawHttpOptions): ResolvedHttpConfig {
 
   return {
     enableWrite: raw.enableWrite,
+    enableDestructive: raw.enableDestructive,
     host,
     port,
     bearerToken: raw.bearerToken,
@@ -262,7 +272,7 @@ export function createHttpApp(config: ResolvedHttpConfig): HttpAppHandle {
   const handleLegacySse = (_req: Request, res: Response): void => {
     if (!enforceSessionCap(res)) return;
     const connectionId = randomUUID();
-    const connServer = createServer({ enableWrite: config.enableWrite });
+    const connServer = createServer({ enableWrite: config.enableWrite, enableDestructive: config.enableDestructive });
     // Reason (audit F11): session id goes in a path segment, not a query
     // string, so it stops showing up in access logs, proxy logs, and browser
     // history.
@@ -297,7 +307,10 @@ export function createHttpApp(config: ResolvedHttpConfig): HttpAppHandle {
         if (req.method === 'POST' && isInitializeRequest(req.body)) {
           if (!enforceSessionCap(res)) return;
           const remoteAddress = req.ip ?? req.socket.remoteAddress ?? 'unknown';
-          const sessionServer = createServer({ enableWrite: config.enableWrite });
+          const sessionServer = createServer({
+            enableWrite: config.enableWrite,
+            enableDestructive: config.enableDestructive,
+          });
           const streamableTransport = new StreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),
             onsessioninitialized: (sessionId) => {

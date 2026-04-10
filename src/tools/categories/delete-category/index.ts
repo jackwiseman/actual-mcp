@@ -11,6 +11,7 @@ const tool = defineTool({
   name: 'delete-category',
   description: 'Delete a category',
   schema: DeleteCategoryArgsSchema,
+  audit: 'destructive',
   handler: async (args) => {
     try {
       await deleteCategory(args.id);

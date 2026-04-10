@@ -24,7 +24,7 @@ describe('createServer', () => {
 
     expect(server).toBeInstanceOf(Server);
     expect(setupResources).toHaveBeenCalledWith(server);
-    expect(setupTools).toHaveBeenCalledWith(server, false);
+    expect(setupTools).toHaveBeenCalledWith(server, { enableWrite: false, enableDestructive: false });
     expect(setupPrompts).toHaveBeenCalledWith(server);
   });
 
@@ -32,7 +32,17 @@ describe('createServer', () => {
     vi.mocked(setupTools).mockClear();
     const server = createServer({ enableWrite: true });
 
-    expect(setupTools).toHaveBeenCalledWith(server, true);
+    expect(setupTools).toHaveBeenCalledWith(server, { enableWrite: true, enableDestructive: false });
+  });
+
+  it('passes enableDestructive: true when provided', () => {
+    vi.mocked(setupTools).mockClear();
+    createServer({ enableWrite: true, enableDestructive: true });
+
+    expect(setupTools).toHaveBeenCalledWith(expect.anything(), {
+      enableWrite: true,
+      enableDestructive: true,
+    });
   });
 
   it('registers all setup handlers for each new instance', () => {

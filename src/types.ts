@@ -345,7 +345,13 @@ export const ImportTransactionsArgsSchema = z.strictObject({
     .boolean()
     .optional()
     .describe('Default cleared state for all imported transactions (can be overridden per transaction)'),
-  dryRun: z.boolean().optional().describe('If true, validate and preview the import without persisting any changes'),
+  dryRun: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe(
+      'If true (default), validate and preview the import without persisting any changes. Set to false ONLY when you have already run a dry-run and confirmed the output. Requires --enable-destructive on the server.'
+    ),
 });
 
 export type ImportTransactionsArgs = z.infer<typeof ImportTransactionsArgsSchema>;

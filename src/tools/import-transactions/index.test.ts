@@ -5,7 +5,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { handler, schema } from './index.js';
 import * as actualApi from '../../actual-api.js';
-import { ImportTransactionsArgs } from '../../types.js';
+import { z } from 'zod';
+import { ImportTransactionsArgsSchema } from '../../types.js';
+import { setToolContext } from '../context.js';
+
+// Use the schema's *input* type: dryRun has `.default(true)` so it's only
+// required on the output side. Tests construct inputs, not parsed outputs.
+type ImportTransactionsInput = z.input<typeof ImportTransactionsArgsSchema>;
 import { textContent } from '../../utils/response.js';
 
 // Mock the actual-api module
@@ -23,6 +29,9 @@ vi.mock('@actual-app/api', () => ({
 describe('import-transactions tool', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Default: destructive operations allowed. Individual tests flip this
+    // off to exercise the gate in src/tools/import-transactions/index.ts.
+    setToolContext({ enableDestructive: true });
   });
 
   describe('schema', () => {
@@ -53,12 +62,13 @@ describe('import-transactions tool', () => {
         errors: [],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
         transactions: [
           { date: '2025-01-01', amount: -50.0 },
           { date: '2025-01-02', amount: -30.24, imported_id: 'bank-id-1' },
         ],
+        dryRun: false,
       };
 
       const result = await handler(args);
@@ -69,7 +79,7 @@ describe('import-transactions tool', () => {
           { date: '2025-01-01', amount: -5000, account: 'account-123' },
           { date: '2025-01-02', amount: -3024, imported_id: 'bank-id-1', account: 'account-123' },
         ],
-        { defaultCleared: undefined, dryRun: undefined }
+        { defaultCleared: undefined, dryRun: false }
       );
       expect(result.isError).toBeUndefined();
       expect(textContent(result.content[0])).toContain('Added: 2 transaction(s)');
@@ -84,7 +94,7 @@ describe('import-transactions tool', () => {
         errors: [],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
         transactions: [{ date: '2025-01-01', amount: -3.24 }],
         dryRun: true,
@@ -107,7 +117,7 @@ describe('import-transactions tool', () => {
         errors: [],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
         transactions: [{ date: '2025-01-01', amount: -3.24 }],
         defaultCleared: true,
@@ -117,7 +127,8 @@ describe('import-transactions tool', () => {
 
       expect(actualApi.importTransactions).toHaveBeenCalledWith('account-123', expect.any(Array), {
         defaultCleared: true,
-        dryRun: undefined,
+        // dryRun defaults to true via the schema's .default(true)
+        dryRun: true,
       });
       expect(result.isError).toBeUndefined();
     });
@@ -129,7 +140,7 @@ describe('import-transactions tool', () => {
         errors: [{ message: 'Invalid date on row 1' }],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
         transactions: [{ date: '2025-01-01', amount: -3.24 }],
       };
@@ -149,7 +160,7 @@ describe('import-transactions tool', () => {
         errors: [],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-456',
         transactions: [{ date: '2025-06-15', amount: 0 }],
       };
@@ -167,7 +178,7 @@ describe('import-transactions tool', () => {
         errors: [],
       });
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-456',
         transactions: [
           { date: '2025-01-01', amount: -10.5, imported_id: 'new-id' },
@@ -187,7 +198,7 @@ describe('import-transactions tool', () => {
     it('should return error when accountId is missing', async () => {
       const args = {
         transactions: [{ date: '2025-01-01', amount: -3.24 }],
-      } as unknown as ImportTransactionsArgs;
+      } as unknown as ImportTransactionsInput;
 
       const result = await handler(args);
 
@@ -196,9 +207,9 @@ describe('import-transactions tool', () => {
     });
 
     it('should return error when transactions array is empty', async () => {
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
-        transactions: [] as unknown as ImportTransactionsArgs['transactions'],
+        transactions: [] as unknown as ImportTransactionsInput['transactions'],
       };
 
       const result = await handler(args);
@@ -210,7 +221,7 @@ describe('import-transactions tool', () => {
       const args = {
         accountId: 'account-123',
         transactions: [{ amount: -3.24 }],
-      } as unknown as ImportTransactionsArgs;
+      } as unknown as ImportTransactionsInput;
 
       const result = await handler(args);
 
@@ -222,7 +233,7 @@ describe('import-transactions tool', () => {
       const args = {
         accountId: 'account-123',
         transactions: [{ date: '2025-01-01' }],
-      } as unknown as ImportTransactionsArgs;
+      } as unknown as ImportTransactionsInput;
 
       const result = await handler(args);
 
@@ -234,7 +245,7 @@ describe('import-transactions tool', () => {
       const args = {
         accountId: 'account-123',
         transactions: [{ date: '01/01/2025', amount: -3.24 }],
-      } as unknown as ImportTransactionsArgs;
+      } as unknown as ImportTransactionsInput;
 
       const result = await handler(args);
 
@@ -247,15 +258,78 @@ describe('import-transactions tool', () => {
     it('should handle API errors gracefully', async () => {
       vi.mocked(actualApi.importTransactions).mockRejectedValue(new Error('Connection refused'));
 
-      const args: ImportTransactionsArgs = {
+      const args: ImportTransactionsInput = {
         accountId: 'account-123',
         transactions: [{ date: '2025-01-01', amount: -3.24 }],
+        dryRun: false,
       };
 
       const result = await handler(args);
 
       expect(result.isError).toBe(true);
       expect(textContent(result.content[0])).toContain('Connection refused');
+    });
+  });
+
+  describe('handler - destructive gate', () => {
+    it('allows dryRun=true when enableDestructive is false', async () => {
+      setToolContext({ enableDestructive: false });
+      vi.mocked(actualApi.importTransactions).mockResolvedValue({
+        added: [],
+        updated: [],
+        errors: [],
+      });
+
+      const args: ImportTransactionsInput = {
+        accountId: 'account-123',
+        transactions: [{ date: '2025-01-01', amount: -3.24 }],
+        dryRun: true,
+      };
+
+      const result = await handler(args);
+
+      expect(result.isError).toBeUndefined();
+      expect(textContent(result.content[0])).toContain('[DRY RUN]');
+    });
+
+    it('rejects dryRun=false when enableDestructive is false', async () => {
+      setToolContext({ enableDestructive: false });
+
+      const args: ImportTransactionsInput = {
+        accountId: 'account-123',
+        transactions: [{ date: '2025-01-01', amount: -3.24 }],
+        dryRun: false,
+      };
+
+      const result = await handler(args);
+
+      expect(result.isError).toBe(true);
+      expect(textContent(result.content[0])).toContain('enable-destructive');
+      // Must NOT have reached the API
+      expect(actualApi.importTransactions).not.toHaveBeenCalled();
+    });
+
+    it('uses the schema default (dry-run) when dryRun is omitted and enableDestructive is false', async () => {
+      setToolContext({ enableDestructive: false });
+      vi.mocked(actualApi.importTransactions).mockResolvedValue({
+        added: [],
+        updated: [],
+        errors: [],
+      });
+
+      const args: ImportTransactionsInput = {
+        accountId: 'account-123',
+        transactions: [{ date: '2025-01-01', amount: -3.24 }],
+      };
+
+      const result = await handler(args);
+
+      expect(result.isError).toBeUndefined();
+      expect(textContent(result.content[0])).toContain('[DRY RUN]');
+      expect(actualApi.importTransactions).toHaveBeenCalledWith('account-123', expect.any(Array), {
+        defaultCleared: undefined,
+        dryRun: true,
+      });
     });
   });
 });
